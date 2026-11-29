@@ -22,7 +22,7 @@ Uses the Okta org from [Lab 6](https://github.com/jasonroland-tech/okta-terrafor
 
 **1. Run it on sample data.** In VS Code's terminal, one line at a time:
 ```bash
-cd ~/Desktop/"Azure project"
+cd ~/Desktop/"Jason Github Labs"
 git clone https://github.com/jasonroland-tech/okta-identity-audit.git
 cd okta-identity-audit
 python3 -m venv .venv
