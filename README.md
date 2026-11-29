@@ -23,7 +23,7 @@ A read only Python script that scans an Okta org through the Management API and 
 | Least privilege automation | Token from a Read-only Administrator; the script only sends GET requests |
 | Non-human identity governance | Service accounts must have an owner |
 | Audit evidence | CSV plus Markdown report, and a before and after remediation run |
-| Testing and CI | 7 pytest tests on sample data, run by GitHub Actions |
+| Testing and CI | 9 pytest tests on sample data, run by GitHub Actions |
 
 ## Sample output (mock data)
 

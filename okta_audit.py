@@ -73,6 +73,15 @@ def classify(user: dict, now: datetime, inactive_days: int = 90, pending_days: i
     return findings
 
 
+class OktaApiError(Exception):
+    """An Okta API call failed. Carries the HTTP status so callers can react to it."""
+
+    def __init__(self, status: int, url: str):
+        super().__init__(f"Okta returned HTTP {status} for {url}")
+        self.status = status
+        self.url = url
+
+
 class OktaClient:
     def __init__(self, org_url: str, token: str):
         import requests  # imported here so --mock and tests need no extra packages
@@ -91,7 +100,8 @@ class OktaClient:
                 reset = int(resp.headers.get("X-Rate-Limit-Reset", time.time() + 5))
                 time.sleep(max(1, reset - int(time.time())))
                 continue
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                raise OktaApiError(resp.status_code, resp.url.split("?")[0])
             return resp
 
     def list_users(self) -> list[dict]:
@@ -107,6 +117,29 @@ class OktaClient:
     def admin_roles(self, user_id: str) -> list[str]:
         resp = self._get(f"{self.base}/api/v1/users/{user_id}/roles")
         return [r.get("type") or r.get("label", "CUSTOM") for r in resp.json()]
+
+
+def collect_admins(client, users: list[dict]) -> tuple[dict[str, list[str]], str | None]:
+    """Look up admin roles for active users.
+
+    Returns (admins, skipped_reason). If the token isn't allowed to read role
+    assignments (HTTP 403), the check is skipped with a reason instead of
+    crashing, so the rest of the audit still runs.
+    """
+    admins: dict[str, list[str]] = {}
+    for u in users:
+        if u.get("status") != "ACTIVE":
+            continue
+        try:
+            roles = client.admin_roles(u["id"])
+        except OktaApiError as err:
+            if err.status == 403:
+                return {}, ("this token can't read admin role assignments (HTTP 403). "
+                            "Read-only Administrator doesn't include that permission.")
+            raise
+        if roles:
+            admins[u["id"]] = roles
+    return admins, None
 
 
 def load_mock() -> tuple[list[dict], dict[str, list[str]]]:
@@ -184,14 +217,18 @@ def main(argv: list[str] | None = None) -> int:
             print("OKTA_ORG_URL should look like https://integrator-1234567.okta.com", file=sys.stderr)
             return 2
         client = OktaClient(org, token)
-        users = client.list_users()
+        try:
+            users = client.list_users()
+        except OktaApiError as err:
+            hint = {401: "the token is wrong, revoked or from another org. Check OKTA_ORG_URL and OKTA_API_TOKEN.",
+                    403: "the token's admin role can't list users."}.get(err.status, "")
+            print(f"{err}. {hint}".strip(), file=sys.stderr)
+            return 1
         admins = {}
         if args.check_admins:
-            for u in users:
-                if u.get("status") == "ACTIVE":
-                    roles = client.admin_roles(u["id"])
-                    if roles:
-                        admins[u["id"]] = roles
+            admins, skipped = collect_admins(client, users)
+            if skipped:
+                print(f"Warning: admin role check skipped: {skipped}", file=sys.stderr)
 
     rows = run(users, admins, now, args.inactive_days, args.pending_days)
     stamp = now.strftime("%Y%m%d")

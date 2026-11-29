@@ -49,3 +49,23 @@ def test_mock_run_end_to_end(tmp_path):
     assert "Users scanned: **8**" in report
     assert "ben.cruz" in report and "INACTIVE;ADMIN" in report
     assert "ava.adams" not in report
+
+
+class FakeClient:
+    def __init__(self, status=None, roles=None):
+        self.status, self.roles = status, roles or {}
+
+    def admin_roles(self, user_id):
+        if self.status:
+            raise okta_audit.OktaApiError(self.status, "https://example.okta.com/api/v1/users/x/roles")
+        return self.roles.get(user_id, [])
+
+
+def test_admin_check_skips_cleanly_on_403():
+    admins, skipped = okta_audit.collect_admins(FakeClient(status=403), [user()])
+    assert admins == {} and "403" in skipped
+
+
+def test_admin_check_collects_roles():
+    admins, skipped = okta_audit.collect_admins(FakeClient(roles={"1": ["SUPER_ADMIN"]}), [user()])
+    assert admins == {"1": ["SUPER_ADMIN"]} and skipped is None
